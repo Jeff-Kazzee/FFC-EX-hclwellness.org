@@ -1,0 +1,72 @@
+name: HCL temporary workshop copy
+on:
+  push:
+    branches: [workshop-pages-2026-12-07]
+    paths: [.github/workflows/workshop-pages.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Jeff-Kazzee/FFC-EX-hclwellness.org'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 18c8a316248e7b66b108643c48666255ca337535
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare isolated workshop copy
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('src/app/layout.tsx')
+          s = p.read_text()
+          for line in s.splitlines(keepends=True):
+              if any(key in line for key in ("import CookieConsent ", "import GoogleTagManager,", "<GoogleTagManager", "<CookieConsent />", 'href="https://www.googletagmanager.com"')):
+                  s = s.replace(line, "")
+          assert s.count("        <Header />") == 1
+          s = s.replace("index: true", "index: false").replace("follow: true", "follow: false")
+          s = s.replace("        <Header />", '        <aside aria-label="Workshop copy" style={{ padding: "0.65rem 1rem", background: "#edf5eb", color: "#173628", textAlign: "center" }}>Temporary workshop copy. This is separate from the <a href="https://hclwellness.org/" style={{ textDecoration: "underline" }}>official HCL website</a>.</aside>\n        <Header />')
+          p.write_text(s)
+          Path('public/CNAME').unlink()
+          Path('public/.nojekyll').touch()
+          PY
+      - name: Build static files
+        env:
+          NEXT_PUBLIC_BASE_PATH: /FFC-EX-hclwellness.org
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: pnpm run build
+      - name: Verify the workshop artifact
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("out")
+          assert not (p/"CNAME").exists()
+          assert (p/".nojekyll").is_file()
+          assert len(list(p.rglob("*.html"))) == 90
+          assert all("noindex" in page.read_text() for page in p.rglob("*.html"))
+          assert sorted(x.name for x in (p/"hcl-images").iterdir()) == ["collaboration-eastern-washington-university.png", "collaboration-hearts-of-humanity.png", "collaboration-misericordia-university.png", "dion-marianne-alex.jpeg", "toolkit-cover.png"]
+          assert (p/"getting-started/index.html").exists()
+          assert (p/"bringing-safe-routes-to-school-to-life/index.html").exists()
+          PY
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out
+  deploy:
+    if: github.repository == 'Jeff-Kazzee/FFC-EX-hclwellness.org'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment
